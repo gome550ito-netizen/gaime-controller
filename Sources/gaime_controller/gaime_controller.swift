@@ -84,6 +84,14 @@ private final class InputObservation {
     }
 }
 
+private let matchingDeviceCallback: IOHIDDeviceCallback = { _, result, _, _ in
+    print("G’AIM’E target interface connected (IOReturn: \(result)).")
+}
+
+private let removalDeviceCallback: IOHIDDeviceCallback = { _, result, _, _ in
+    print("G’AIM’E target interface disconnected (IOReturn: \(result)).")
+}
+
 private let inputValueCallback: IOHIDValueCallback = { context, result, _, value in
     guard result == kIOReturnSuccess else {
         print("Input callback failed (IOReturn: \(result)).")
@@ -105,6 +113,11 @@ private let inputValueCallback: IOHIDValueCallback = { context, result, _, value
 struct gaime_controller {
     static func main() {
         let observationLabel = CommandLine.arguments.dropFirst().first ?? "unspecified"
+        if observationLabel == "hotplug-check" {
+            runHotplugCheck()
+            return
+        }
+
         let observation = InputObservation()
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         let matching: [String: Any] = [
@@ -176,6 +189,39 @@ struct gaime_controller {
         }
         observation.printSummary()
         print("Input observation finished; all opened interfaces were closed.")
+    }
+
+    private static func runHotplugCheck() {
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        let matching: [String: Any] = [
+            kIOHIDVendorIDKey as String: gaimeVendorID,
+            kIOHIDProductIDKey as String: gaimeProductID,
+            kIOHIDPrimaryUsagePageKey as String: 0x0D,
+            kIOHIDPrimaryUsageKey as String: 0x04,
+        ]
+        let runLoopMode = CFRunLoopMode.defaultMode!
+
+        IOHIDManagerSetDeviceMatching(manager, NSDictionary(dictionary: matching) as CFDictionary)
+        IOHIDManagerRegisterDeviceMatchingCallback(manager, matchingDeviceCallback, nil)
+        IOHIDManagerRegisterDeviceRemovalCallback(manager, removalDeviceCallback, nil)
+        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetCurrent(), runLoopMode.rawValue)
+
+        let result = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+        guard result == kIOReturnSuccess else {
+            IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetCurrent(), runLoopMode.rawValue)
+            print("Filtered IOHIDManager open failed (IOReturn: \(result)); no device was seized.")
+            return
+        }
+        defer {
+            IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetCurrent(), runLoopMode.rawValue)
+            let closeResult = IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+            print("Filtered IOHIDManager closed (IOReturn: \(closeResult)).")
+        }
+
+        let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
+        print("Filtered manager opened non-exclusively; currently matching interface count: \(devices.count).")
+        print("Watching connect/disconnect callbacks for 15 seconds; no input suppression is active.")
+        CFRunLoopRunInMode(runLoopMode, 15, false)
     }
 
     private static func runSeizeTest(on devices: Set<IOHIDDevice>) {
