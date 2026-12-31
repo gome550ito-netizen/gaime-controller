@@ -22,10 +22,22 @@ macOSにUSB接続し、`hidutil list` で確認した情報。
 | Usage Page | Usage | 内容 |
 |---|---|---|
 | `0x0D` | `0x04` | Touch Screen |
-| `0x01` | `0x06` | Generic Desktop / Mouse |
+| `0x01` | `0x06` | Generic Desktop / Keyboard（Usage値からの標準上の名称。実際の役割は未確定） |
 | `0xFF00` | `0x01` | Vendor-defined |
 
-※ 上記は確認できたHID情報であり、各インターフェースの具体的な用途や入力レポート形式は未調査。
+※ Usage PageとUsageは確認できたHID情報。`0x01 / 0x06` はHID Usage Tables上ではKeyboardを表すため、以前の「Mouse」という記録は不正確だった。実機でマウスポインタ移動とクリックが確認されている事実はあるが、どのインターフェースが担うかは未確定。
+
+### 3.1 IOHIDManagerによる要素列挙（2026/12/31）
+
+Vendor ID `0x2e2c` / Product ID `0x0631` で絞り込み、デバイスをオープンせずに `IOHIDManagerCopyDevices` と `IOHIDDeviceCopyMatchingElements` で確認した。
+
+| Primary Usage Page / Usage | 要素数 | 観測した要素情報 | 現時点の判断 |
+|---|---:|---|---|
+| `0xFF00 / 0x01` | 5 | Usage `0x01` の入力・出力要素（各512 bit × 64 count、Report ID 0）など | Vendor-defined。具体的なデータ形式・用途は不明 |
+| `0x0D / 0x04` | 11 | Generic Desktop Usage `0x30` / `0x31`、Report ID 1、各16 bit、論理範囲0〜65536。Digitizers Usage `0x42` / `0x32` の1 bit要素も確認 | 座標・Digitizers関連要素がある。実際の用途やイベントとの対応は未検証 |
+| `0x01 / 0x06` | 取得不可 | `IOHIDDeviceCopyMatchingElements` が要素を返さなかった | KeyboardというUsage値と実際のマウス動作の関係は未解明 |
+
+列挙処理は要素プロパティを読み取るだけで、入力レポートの受信や入力抑止は行っていない。要素の存在だけでは、照準やトリガーとの対応は判断できない。
 
 ## 4. 実機で確認した動作
 

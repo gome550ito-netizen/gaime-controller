@@ -16,7 +16,6 @@ struct gaime_controller {
 
         IOHIDManagerSetDeviceMatching(manager, NSDictionary(dictionary: matching) as CFDictionary)
 
-
         guard let deviceSet = IOHIDManagerCopyDevices(manager) else {
             print("No matching G’AIM’E HID interfaces found.")
             return
@@ -39,6 +38,7 @@ struct gaime_controller {
             print("  Transport:   \(property(kIOHIDTransportKey, from: device))")
             print("  Location ID: \(property(kIOHIDLocationIDKey, from: device))")
             print("  Registry ID: \(registryID(of: device))")
+            printElements(of: device)
         }
     }
 
@@ -52,6 +52,34 @@ struct gaime_controller {
             return "(unavailable)"
         }
         return String(describing: value)
+    }
+
+    private static func printElements(of device: IOHIDDevice) {
+        guard let copiedElements = IOHIDDeviceCopyMatchingElements(
+            device,
+            nil,
+            IOOptionBits(kIOHIDOptionsTypeNone)
+        ), let elements = copiedElements as? [IOHIDElement] else {
+            print("  Elements:    (unavailable)")
+            return
+        }
+
+        print("  Elements (\(elements.count)): ")
+        for element in elements {
+            let page = IOHIDElementGetUsagePage(element)
+            let usage = IOHIDElementGetUsage(element)
+            let reportID = IOHIDElementGetReportID(element)
+            let reportSize = IOHIDElementGetReportSize(element)
+            let reportCount = IOHIDElementGetReportCount(element)
+            let logicalMin = IOHIDElementGetLogicalMin(element)
+            let logicalMax = IOHIDElementGetLogicalMax(element)
+            print(
+                "    type=\(IOHIDElementGetType(element)) " +
+                "page=0x\(String(page, radix: 16)) usage=0x\(String(usage, radix: 16)) " +
+                "reportID=\(reportID) size=\(reportSize) count=\(reportCount) " +
+                "logical=\(logicalMin)...\(logicalMax)"
+            )
+        }
     }
 
     private static func registryID(of device: IOHIDDevice) -> String {
