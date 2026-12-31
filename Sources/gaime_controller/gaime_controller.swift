@@ -6,27 +6,79 @@ private let gaimeVendorID: Int = 0x2e2c
 private let gaimeProductID: Int = 0x0631
 private let observationDuration: CFTimeInterval = 15
 
-private let inputValueCallback: IOHIDValueCallback = { _, result, _, value in
+private struct InputEventSummary {
+    var count = 0
+    var values = Set<Int>()
+    var valuesTruncated = false
+}
+
+private final class InputObservation {
+    private let lock = NSLock()
+    private var eventSummaries: [String: InputEventSummary] = [:]
+
+    func record(page: UInt32, usage: UInt32, reportID: UInt32, value: Int) {
+        let key = "page=0x\(String(page, radix: 16)) usage=0x\(String(usage, radix: 16)) reportID=\(reportID)"
+        lock.lock()
+        var summary = eventSummaries[key, default: InputEventSummary()]
+        let isFirstEvent = summary.count == 0
+        summary.count += 1
+        if summary.values.contains(value) {
+            // Keep the first occurrence only.
+        } else if summary.values.count < 8 {
+            summary.values.insert(value)
+        } else {
+            summary.valuesTruncated = true
+        }
+        eventSummaries[key] = summary
+        lock.unlock()
+
+        if isFirstEvent {
+            print("First event: \(key) value=\(value)")
+        }
+    }
+
+    func printSummary() {
+        lock.lock()
+        let summary = eventSummaries.sorted { $0.key < $1.key }
+        lock.unlock()
+
+        print("Input event summary:")
+        if summary.isEmpty {
+            print("  (no input values received)")
+        } else {
+            for (key, eventSummary) in summary {
+                var values = eventSummary.values.sorted().map(String.init).joined(separator: ", ")
+                if eventSummary.valuesTruncated {
+                    values += ", …"
+                }
+                print("  \(key): \(eventSummary.count) value(s); sample values: [\(values)]")
+            }
+        }
+    }
+}
+
+private let inputValueCallback: IOHIDValueCallback = { context, result, _, value in
     guard result == kIOReturnSuccess else {
         print("Input callback failed (IOReturn: \(result)).")
         return
     }
+    guard let context else { return }
 
     let element = IOHIDValueGetElement(value)
-    let page = IOHIDElementGetUsagePage(element)
-    let usage = IOHIDElementGetUsage(element)
-    let reportID = IOHIDElementGetReportID(element)
-    let integerValue = IOHIDValueGetIntegerValue(value)
-    print(
-        "Input: page=0x\(String(page, radix: 16)) " +
-        "usage=0x\(String(usage, radix: 16)) reportID=\(reportID) " +
-        "value=\(integerValue)"
+    let observation = Unmanaged<InputObservation>.fromOpaque(context).takeUnretainedValue()
+    observation.record(
+        page: IOHIDElementGetUsagePage(element),
+        usage: IOHIDElementGetUsage(element),
+        reportID: IOHIDElementGetReportID(element),
+        value: Int(IOHIDValueGetIntegerValue(value))
     )
 }
 
 @main
 struct gaime_controller {
     static func main() {
+        let observationLabel = CommandLine.arguments.dropFirst().first ?? "unspecified"
+        let observation = InputObservation()
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         let matching: [String: Any] = [
             kIOHIDVendorIDKey as String: gaimeVendorID,
@@ -69,7 +121,11 @@ struct gaime_controller {
 
             print("  Open:        succeeded (non-exclusive)")
             openedDevices.append(device)
-            IOHIDDeviceRegisterInputValueCallback(device, inputValueCallback, nil)
+            IOHIDDeviceRegisterInputValueCallback(
+                device,
+                inputValueCallback,
+                Unmanaged.passUnretained(observation).toOpaque()
+            )
             IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetCurrent(), runLoopMode.rawValue)
         }
 
@@ -78,13 +134,15 @@ struct gaime_controller {
             return
         }
 
-        print("\nObserving input values for \(Int(observationDuration)) seconds. Move/trigger the G’AIM’E now.")
+        print("\nObservation: \(observationLabel)")
+        print("For \(Int(observationDuration)) seconds, perform only the action named above.")
         CFRunLoopRunInMode(runLoopMode, observationDuration, false)
 
         for device in openedDevices {
             IOHIDDeviceUnscheduleFromRunLoop(device, CFRunLoopGetCurrent(), runLoopMode.rawValue)
             IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
         }
+        observation.printSummary()
         print("Input observation finished; all opened interfaces were closed.")
     }
 
