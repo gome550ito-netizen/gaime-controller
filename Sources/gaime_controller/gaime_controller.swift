@@ -4,6 +4,25 @@ import IOKit.hid
 
 private let gaimeVendorID: Int = 0x2e2c
 private let gaimeProductID: Int = 0x0631
+private let observationDuration: CFTimeInterval = 15
+
+private let inputValueCallback: IOHIDValueCallback = { _, result, _, value in
+    guard result == kIOReturnSuccess else {
+        print("Input callback failed (IOReturn: \(result)).")
+        return
+    }
+
+    let element = IOHIDValueGetElement(value)
+    let page = IOHIDElementGetUsagePage(element)
+    let usage = IOHIDElementGetUsage(element)
+    let reportID = IOHIDElementGetReportID(element)
+    let integerValue = IOHIDValueGetIntegerValue(value)
+    print(
+        "Input: page=0x\(String(page, radix: 16)) " +
+        "usage=0x\(String(usage, radix: 16)) reportID=\(reportID) " +
+        "value=\(integerValue)"
+    )
+}
 
 @main
 struct gaime_controller {
@@ -28,6 +47,8 @@ struct gaime_controller {
         }
 
         print("Found \(devices.count) matching G’AIM’E HID interface(s):")
+        let runLoopMode = CFRunLoopMode.defaultMode!
+        var openedDevices: [IOHIDDevice] = []
         for (index, device) in devices.enumerated() {
             print("\nInterface \(index + 1)")
             print("  Product:     \(property(kIOHIDProductKey, from: device))")
@@ -39,7 +60,32 @@ struct gaime_controller {
             print("  Location ID: \(property(kIOHIDLocationIDKey, from: device))")
             print("  Registry ID: \(registryID(of: device))")
             printElements(of: device)
+
+            let result = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
+            guard result == kIOReturnSuccess else {
+                print("  Open:        failed (IOReturn: \(result))")
+                continue
+            }
+
+            print("  Open:        succeeded (non-exclusive)")
+            openedDevices.append(device)
+            IOHIDDeviceRegisterInputValueCallback(device, inputValueCallback, nil)
+            IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetCurrent(), runLoopMode.rawValue)
         }
+
+        guard !openedDevices.isEmpty else {
+            print("No interfaces could be opened; input observation skipped.")
+            return
+        }
+
+        print("\nObserving input values for \(Int(observationDuration)) seconds. Move/trigger the G’AIM’E now.")
+        CFRunLoopRunInMode(runLoopMode, observationDuration, false)
+
+        for device in openedDevices {
+            IOHIDDeviceUnscheduleFromRunLoop(device, CFRunLoopGetCurrent(), runLoopMode.rawValue)
+            IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
+        }
+        print("Input observation finished; all opened interfaces were closed.")
     }
 
     private static func property(_ key: String, from device: IOHIDDevice) -> String {
