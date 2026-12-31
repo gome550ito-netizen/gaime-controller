@@ -13,6 +13,9 @@ let package = Package(
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency"),
             ],
+            linkerSettings: [
+                .linkedFramework("IOKit"),
+            ],
         ),
         .testTarget(
             name: "gaime_controllerTests",
