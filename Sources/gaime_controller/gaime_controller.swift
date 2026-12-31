@@ -5,6 +5,7 @@ import IOKit.hid
 private let gaimeVendorID: Int = 0x2e2c
 private let gaimeProductID: Int = 0x0631
 private let observationDuration: CFTimeInterval = 15
+private let seizeTestDuration: TimeInterval = 5
 
 private struct InputEventSummary {
     var count = 0
@@ -124,6 +125,11 @@ struct gaime_controller {
             return
         }
 
+        if observationLabel == "seize-5s" {
+            runSeizeTest(on: devices)
+            return
+        }
+
         print("Found \(devices.count) matching G’AIM’E HID interface(s):")
         let runLoopMode = CFRunLoopMode.defaultMode!
         var openedDevices: [IOHIDDevice] = []
@@ -170,6 +176,36 @@ struct gaime_controller {
         }
         observation.printSummary()
         print("Input observation finished; all opened interfaces were closed.")
+    }
+
+    private static func runSeizeTest(on devices: Set<IOHIDDevice>) {
+        let targets = devices.filter {
+            Int(property(kIOHIDPrimaryUsagePageKey, from: $0)) == 0x0D &&
+                Int(property(kIOHIDPrimaryUsageKey, from: $0)) == 0x04
+        }
+
+        guard targets.count == 1, let target = targets.first else {
+            print("Expected exactly one G’AIM’E interface with Usage Page 0x0D / Usage 0x04; found \(targets.count). No device was opened.")
+            return
+        }
+
+        print("Target: G’AIM’E Usage Page 0x0D / Usage 0x04")
+        print("Registry ID: \(registryID(of: target))")
+        print("Attempting a 5-second exclusive seize of this interface only.")
+
+        let result = IOHIDDeviceOpen(target, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
+        guard result == kIOReturnSuccess else {
+            print("Seize failed (IOReturn: \(result)); no timed block was started.")
+            return
+        }
+
+        defer {
+            let closeResult = IOHIDDeviceClose(target, IOOptionBits(kIOHIDOptionsTypeNone))
+            print("Target interface closed (IOReturn: \(closeResult)).")
+        }
+
+        print("Seize succeeded. The target G’AIM’E interface is exclusive for 5 seconds.")
+        Thread.sleep(forTimeInterval: seizeTestDuration)
     }
 
     private static func property(_ key: String, from device: IOHIDDevice) -> String {
