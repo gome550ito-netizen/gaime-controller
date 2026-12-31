@@ -14,32 +14,49 @@ private struct InputEventSummary {
 
 private final class InputObservation {
     private let lock = NSLock()
+    private let startedAt = ProcessInfo.processInfo.systemUptime
     private var eventSummaries: [String: InputEventSummary] = [:]
+    private var latestButtonValues: [String: Int] = [:]
+    private var buttonTransitions: [String: [(time: TimeInterval, value: Int)]] = [:]
 
     func record(page: UInt32, usage: UInt32, reportID: UInt32, value: Int) {
         let key = "page=0x\(String(page, radix: 16)) usage=0x\(String(usage, radix: 16)) reportID=\(reportID)"
+        let isButtonElement = page == 0x0D && (usage == 0x42 || usage == 0x32)
+        var buttonTransition: (time: TimeInterval, value: Int)?
+
         lock.lock()
         var summary = eventSummaries[key, default: InputEventSummary()]
         let isFirstEvent = summary.count == 0
         summary.count += 1
-        if summary.values.contains(value) {
-            // Keep the first occurrence only.
-        } else if summary.values.count < 8 {
-            summary.values.insert(value)
-        } else {
-            summary.valuesTruncated = true
+        if !summary.values.contains(value) {
+            if summary.values.count < 8 {
+                summary.values.insert(value)
+            } else {
+                summary.valuesTruncated = true
+            }
         }
         eventSummaries[key] = summary
+
+        if isButtonElement && latestButtonValues[key] != value {
+            latestButtonValues[key] = value
+            let transition = (time: ProcessInfo.processInfo.systemUptime - startedAt, value: value)
+            buttonTransitions[key, default: []].append(transition)
+            buttonTransition = transition
+        }
         lock.unlock()
 
         if isFirstEvent {
             print("First event: \(key) value=\(value)")
+        }
+        if let buttonTransition {
+            print("Button transition +\(String(format: "%.3f", buttonTransition.time))s: \(key) value=\(buttonTransition.value)")
         }
     }
 
     func printSummary() {
         lock.lock()
         let summary = eventSummaries.sorted { $0.key < $1.key }
+        let transitions = buttonTransitions.sorted { $0.key < $1.key }
         lock.unlock()
 
         print("Input event summary:")
@@ -52,6 +69,15 @@ private final class InputObservation {
                     values += ", …"
                 }
                 print("  \(key): \(eventSummary.count) value(s); sample values: [\(values)]")
+            }
+        }
+
+        if !transitions.isEmpty {
+            print("Button value transitions:")
+            for (key, events) in transitions {
+                let values = events.map { "\(String(format: "%.3f", $0.time))s:\($0.value)" }
+                    .joined(separator: " -> ")
+                print("  \(key): \(values)")
             }
         }
     }
